@@ -41,6 +41,7 @@ ubuntu-ops-toolkit/
 │   ├── lint-scripts
 │   ├── maintenance-all
 │   └── update-all
+├── LICENSE
 └── README.md
 ```
 
@@ -49,8 +50,8 @@ ubuntu-ops-toolkit/
 1. Clone the repository:
 
 ```bash
-git clone https://github.com/<your-user>/ubuntu-ops-toolkit.git
-cd ubuntu-ops-toolkit
+git clone https://github.com/Yoseph-GL/ubuntu-ops-toolkit.git ~/ubuntu-ops-toolkit
+cd ~/ubuntu-ops-toolkit
 ```
 
 2. Make scripts executable:
@@ -60,6 +61,8 @@ chmod +x docker/* system/* network/* maintenance/*
 ```
 
 3. Export toolkit folders to your `PATH` (global command access):
+
+> If you cloned to a different location, change `UBUNTU_OPS_TOOLKIT` to that path.
 
 For **Bash** (`~/.bashrc`):
 
