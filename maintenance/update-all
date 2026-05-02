@@ -6,7 +6,8 @@ LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/${SCRIPT_NAME}.lock"
 
 MODE="dry-run"
 ASSUME_YES=0
-SNAPSHOT_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-ops-toolkit/snapshots"
+DEFAULT_SNAPSHOT_DIR="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/ubuntu-ops-toolkit/snapshots"
+SNAPSHOT_DIR="$DEFAULT_SNAPSHOT_DIR"
 
 usage() {
   cat <<'EOF'
@@ -22,7 +23,8 @@ By default this script runs in dry-run mode.
 
 Options:
   --run                Execute update steps.
-  --snapshot-dir DIR   Destination directory for package snapshots.
+  --snapshot-dir DIR   Destination directory for package snapshots
+                       (default: ~/.local/state/ubuntu-ops-toolkit/snapshots).
   --yes                Skip confirmation prompt when used with --run.
   -h, --help           Show this help message.
 EOF

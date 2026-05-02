@@ -9,7 +9,8 @@ LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/${SCRIPT_NAME}.lock"
 MODE="dry-run"
 ASSUME_YES=0
 DAYS=14
-SNAPSHOT_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-ops-toolkit/snapshots"
+DEFAULT_SNAPSHOT_DIR="${XDG_STATE_HOME:-${HOME:-/tmp}/.local/state}/ubuntu-ops-toolkit/snapshots"
+SNAPSHOT_DIR="$DEFAULT_SNAPSHOT_DIR"
 
 UPDATE_SCRIPT="$SCRIPT_DIR/update-all"
 DISK_CLEAN_SCRIPT="$REPO_ROOT/system/disk-clean-safe"
@@ -27,7 +28,8 @@ By default this script runs in dry-run mode.
 Options:
   --run                Execute both steps.
   --days N             Age threshold forwarded to disk-clean-safe (default: 14).
-  --snapshot-dir DIR   Snapshot directory forwarded to update-all.
+  --snapshot-dir DIR   Snapshot directory forwarded to update-all
+                       (default: ~/.local/state/ubuntu-ops-toolkit/snapshots).
   --yes                Skip confirmation prompt when used with --run.
   -h, --help           Show this help message.
 EOF
