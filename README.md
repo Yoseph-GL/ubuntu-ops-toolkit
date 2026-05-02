@@ -64,14 +64,14 @@ chmod +x docker/* system/* network/* maintenance/*
 For **Bash** (`~/.bashrc`):
 
 ```bash
-export UBUNTU_OPS_TOOLKIT="$HOME/Workspace/ops/ubuntu-ops-toolkit"
+export UBUNTU_OPS_TOOLKIT="$HOME/ubuntu-ops-toolkit"
 export PATH="$UBUNTU_OPS_TOOLKIT/docker:$UBUNTU_OPS_TOOLKIT/system:$UBUNTU_OPS_TOOLKIT/network:$UBUNTU_OPS_TOOLKIT/maintenance:$PATH"
 ```
 
 For **Zsh** (`~/.zshrc`):
 
 ```bash
-export UBUNTU_OPS_TOOLKIT="$HOME/Workspace/ops/ubuntu-ops-toolkit"
+export UBUNTU_OPS_TOOLKIT="$HOME/ubuntu-ops-toolkit"
 export PATH="$UBUNTU_OPS_TOOLKIT/docker:$UBUNTU_OPS_TOOLKIT/system:$UBUNTU_OPS_TOOLKIT/network:$UBUNTU_OPS_TOOLKIT/maintenance:$PATH"
 ```
 
