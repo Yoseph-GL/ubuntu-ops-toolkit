@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="dry-run"
+WITH_VOLUMES=0
+ASSUME_YES=0
+
+usage() {
+  cat <<'EOF'
+Usage: docker-clean-safe [--run] [--with-volumes] [--yes]
+
+Safely clean unused Docker artifacts.
+
+By default this script runs in dry-run mode and only prints what would run.
+
+Options:
+  --run           Execute cleanup actions.
+  --with-volumes  Also prune unused Docker volumes.
+  --yes           Skip confirmation prompt when used with --run.
+  -h, --help      Show this help message.
+EOF
+}
+
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      --with-volumes) WITH_VOLUMES=1; shift ;;
+      --yes) ASSUME_YES=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+confirm_run() {
+  if [[ "$ASSUME_YES" -eq 1 ]]; then
+    return 0
+  fi
+
+  local answer
+  read -r -p "Proceed with Docker cleanup? [y/N] " answer
+  case "${answer,,}" in
+    y|yes) ;;
+    *) die "Aborted by user." ;;
+  esac
+}
+
+print_plan() {
+  echo "== Docker Clean Safe =="
+  echo "Mode: $MODE"
+  echo "With volumes: $WITH_VOLUMES"
+  echo
+  echo "Planned commands:"
+  echo "  docker image prune -a -f"
+  echo "  docker container prune -f"
+  echo "  docker builder prune -f"
+  echo "  docker network prune -f"
+  if [[ "$WITH_VOLUMES" -eq 1 ]]; then
+    echo "  docker volume prune -f"
+  fi
+}
+
+run_cleanup() {
+  confirm_run
+
+  echo
+  log_info "Current Docker disk usage:"
+  docker system df
+  echo
+
+  log_info "Running cleanup..."
+  docker image prune -a -f
+  docker container prune -f
+  docker builder prune -f
+  docker network prune -f
+  if [[ "$WITH_VOLUMES" -eq 1 ]]; then
+    docker volume prune -f
+  fi
+
+  echo
+  log_info "Docker disk usage after cleanup:"
+  docker system df
+}
+
+main() {
+  parse_args "$@"
+  require_cmd docker
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_cleanup
+}
+
+main "$@"

@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd)"
+MODE="dry-run"
+
+usage() {
+  cat <<'EOF'
+Usage: lint-scripts [--run]
+
+Lint all Bash scripts in this toolkit:
+  - syntax checks with bash -n
+  - style/static checks with shellcheck (if installed)
+
+By default this script runs in dry-run mode.
+
+Options:
+  --run       Execute lint checks.
+  -h, --help  Show this help message.
+EOF
+}
+
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+check_dependencies() {
+  require_cmd find
+  require_cmd head
+  require_cmd grep
+  require_cmd bash
+}
+
+list_bash_scripts() {
+  while IFS= read -r candidate; do
+    if head -n1 "$candidate" | grep -q '^#!/usr/bin/env bash'; then
+      printf '%s\n' "$candidate"
+    fi
+  done < <(find "$REPO_ROOT" -mindepth 2 -maxdepth 2 -type f | sort)
+}
+
+print_plan() {
+  echo "== Lint Scripts =="
+  echo "Mode: $MODE"
+  echo "Repository root: $REPO_ROOT"
+  echo
+  echo "Bash scripts discovered:"
+  list_bash_scripts | sed 's|^|  - |'
+  if command -v shellcheck >/dev/null 2>&1; then
+    echo "shellcheck is available and will be used in --run mode."
+  else
+    echo "shellcheck is not installed; only bash -n will run."
+  fi
+}
+
+run_lint() {
+  local status=0
+
+  while IFS= read -r script_path; do
+    if ! bash -n "$script_path"; then
+      log_error "bash -n failed: $script_path"
+      status=1
+    fi
+  done < <(list_bash_scripts)
+
+  if command -v shellcheck >/dev/null 2>&1; then
+    while IFS= read -r script_path; do
+      if ! shellcheck -S style "$script_path"; then
+        status=1
+      fi
+    done < <(list_bash_scripts)
+  fi
+
+  exit "$status"
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_lint
+}
+
+main "$@"

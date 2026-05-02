@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="dry-run"
+
+usage() {
+  cat <<'EOF'
+Usage: health-check [--run]
+
+Run a quick host health snapshot:
+  - host, time, uptime, load
+  - memory and root disk usage
+  - top CPU processes
+  - key service states
+  - common listening ports
+
+By default this script runs in dry-run mode.
+
+Options:
+  --run       Execute diagnostics.
+  -h, --help  Show this help message.
+EOF
+}
+
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+check_dependencies() {
+  require_cmd hostname
+  require_cmd date
+  require_cmd uptime
+  require_cmd awk
+  require_cmd free
+  require_cmd df
+  require_cmd ps
+  require_cmd sed
+  require_cmd systemctl
+  require_cmd ss
+  require_cmd grep
+}
+
+print_plan() {
+  echo "== Health Check =="
+  echo "Mode: $MODE"
+  echo
+  echo "Planned sections:"
+  echo "  - System overview"
+  echo "  - Memory and disk"
+  echo "  - Top CPU processes"
+  echo "  - Service status"
+  echo "  - Listening ports"
+}
+
+run_report() {
+  local uptime_human
+  uptime_human="$(uptime -p 2>/dev/null || uptime)"
+
+  echo "[SYSTEM]"
+  echo "Host: $(hostname)"
+  echo "Time: $(date '+%Y-%m-%d %H:%M:%S %Z')"
+  echo "Uptime: $uptime_human"
+  echo "Load: $(uptime | awk -F'load average: ' '{print $2}')"
+  echo
+
+  echo "[MEMORY]"
+  free -h
+  echo
+
+  echo "[DISK]"
+  df -h /
+  echo
+
+  echo "[TOP CPU PROCESSES]"
+  ps -eo pid,comm,%cpu,%mem --sort=-%cpu | sed -n '1,10p'
+  echo
+
+  echo "[SERVICE STATUS]"
+  local service_name
+  for service_name in ssh ssh.socket fail2ban docker; do
+    printf '%-12s %s\n' "$service_name" "$(systemctl is-active "$service_name" 2>/dev/null || echo 'not-installed-or-inactive')"
+  done
+  echo
+
+  echo "[COMMON PORTS]"
+  if ss -lntp 2>/dev/null | grep -E ':(22|80|443|3000|8000|8080|8443)\s'; then
+    :
+  else
+    echo "No tracked ports are listening."
+  fi
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_report
+}
+
+main "$@"

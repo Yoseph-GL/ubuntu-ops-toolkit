@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="dry-run"
+ASSUME_YES=0
+DAYS=14
+DEEP_SYSTEM_CLEAN=0
+
+TRASH_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files"
+THUMBNAILS_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/thumbnails"
+USER_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}"
+
+PROTECTED_CACHE_PATHS=(
+  "$USER_CACHE_DIR/google-chrome"
+  "$USER_CACHE_DIR/mozilla"
+  "$USER_CACHE_DIR/JetBrains"
+  "$USER_CACHE_DIR/pip"
+  "$USER_CACHE_DIR/nvim"
+)
+
+usage() {
+  cat <<'EOF'
+Usage: disk-clean-safe [--run] [--days N] [--deep-system-clean] [--yes]
+
+Safely clean reclaimable disk space.
+
+By default this script runs in dry-run mode and only shows candidates.
+
+What it targets:
+  - User Trash files
+  - Thumbnail cache
+  - User-owned files in /tmp older than N days
+  - Old files in user cache (with protected cache paths)
+
+Options:
+  --run                Execute cleanup actions.
+  --days N             Age threshold in days for /tmp and cache cleanup (default: 14).
+  --deep-system-clean  Also run apt/snap/flatpak/journal cleanup steps.
+  --yes                Skip confirmation prompt when used with --run.
+  -h, --help           Show this help message.
+EOF
+}
+
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_warn() { printf '[WARN] %s\n' "$*" >&2; }
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      --yes) ASSUME_YES=1; shift ;;
+      --days)
+        DAYS="${2:?Missing value for --days}"
+        [[ "$DAYS" =~ ^[0-9]+$ ]] || die "--days must be a non-negative integer."
+        shift 2
+        ;;
+      --deep-system-clean) DEEP_SYSTEM_CLEAN=1; shift ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+confirm_run() {
+  if [[ "$ASSUME_YES" -eq 1 ]]; then
+    return 0
+  fi
+
+  local answer
+  read -r -p "Proceed with disk cleanup? [y/N] " answer
+  case "${answer,,}" in
+    y|yes) ;;
+    *) die "Aborted by user." ;;
+  esac
+}
+
+is_protected_cache_path() {
+  local path="$1"
+  local protected_path
+  for protected_path in "${PROTECTED_CACHE_PATHS[@]}"; do
+    if [[ "$path" == "$protected_path" || "$path" == "$protected_path"/* ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+check_dependencies() {
+  require_cmd find
+  require_cmd df
+  require_cmd du
+  require_cmd awk
+  require_cmd sed
+  require_cmd rm
+  require_cmd rmdir
+}
+
+check_deep_dependencies() {
+  require_cmd sudo
+  require_cmd apt-get
+  require_cmd journalctl
+}
+
+collect_estimates() {
+  local trash_size="0"
+  local thumbnails_size="0"
+  local tmp_count="0"
+  local cache_count="0"
+
+  if [[ -d "$TRASH_DIR" ]]; then
+    trash_size="$(du -sh "$TRASH_DIR" 2>/dev/null | awk '{print $1}')"
+  fi
+
+  if [[ -d "$THUMBNAILS_DIR" ]]; then
+    thumbnails_size="$(du -sh "$THUMBNAILS_DIR" 2>/dev/null | awk '{print $1}')"
+  fi
+
+  tmp_count="$(find /tmp -xdev -user "$USER" -mtime +"$DAYS" -type f 2>/dev/null | wc -l)"
+
+  if [[ -d "$USER_CACHE_DIR" ]]; then
+    while IFS= read -r -d '' cache_file; do
+      if ! is_protected_cache_path "$cache_file"; then
+        cache_count=$((cache_count + 1))
+      fi
+    done < <(find "$USER_CACHE_DIR" -xdev -mtime +"$DAYS" -type f -print0 2>/dev/null)
+  fi
+
+  printf '%s\t%s\t%s\t%s\n' "$trash_size" "$thumbnails_size" "$tmp_count" "$cache_count"
+}
+
+print_plan() {
+  echo "== Disk Clean Safe =="
+  echo "Mode: $MODE"
+  echo "Age threshold: $DAYS day(s)"
+  echo "Deep system clean: $DEEP_SYSTEM_CLEAN"
+  echo
+  echo "Current disk usage:"
+  df -h / | sed -n '1,2p'
+  echo
+  echo "Targets:"
+  echo "  - $TRASH_DIR"
+  echo "  - $THUMBNAILS_DIR"
+  echo "  - /tmp (user-owned files older than $DAYS day(s))"
+  echo "  - $USER_CACHE_DIR (older than $DAYS day(s), excluding protected paths)"
+}
+
+run_deep_system_cleanup() {
+  check_deep_dependencies
+  sudo -v
+
+  echo
+  log_info "Running apt autoremove/autoclean/clean..."
+  sudo apt-get -y autoremove
+  sudo apt-get -y autoclean
+  sudo apt-get -y clean
+
+  if command -v snap >/dev/null 2>&1; then
+    log_info "Removing disabled Snap revisions..."
+    while IFS= read -r line; do
+      local snap_name snap_revision
+      snap_name="$(awk '{print $1}' <<<"$line")"
+      snap_revision="$(awk '{print $3}' <<<"$line")"
+      if [[ -n "$snap_name" && -n "$snap_revision" ]]; then
+        sudo snap remove "$snap_name" --revision="$snap_revision" >/dev/null
+      fi
+    done < <(snap list --all 2>/dev/null | awk '/disabled/{print}')
+  fi
+
+  if command -v flatpak >/dev/null 2>&1; then
+    log_info "Removing unused Flatpak runtimes..."
+    flatpak uninstall --unused -y --noninteractive
+  fi
+
+  log_info "Vacuuming systemd journal to 14 days..."
+  sudo journalctl --vacuum-time=14d
+}
+
+run_cleanup() {
+  confirm_run
+
+  if [[ -d "$TRASH_DIR" ]]; then
+    find "$TRASH_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+  fi
+
+  if [[ -d "$THUMBNAILS_DIR" ]]; then
+    find "$THUMBNAILS_DIR" -type f -delete
+  fi
+
+  find /tmp -xdev -user "$USER" -mtime +"$DAYS" -type f -delete
+  find /tmp -xdev -user "$USER" -mtime +"$DAYS" -type d -empty -delete
+
+  if [[ -d "$USER_CACHE_DIR" ]]; then
+    while IFS= read -r -d '' cache_file; do
+      if ! is_protected_cache_path "$cache_file"; then
+        rm -f "$cache_file"
+      fi
+    done < <(find "$USER_CACHE_DIR" -xdev -mtime +"$DAYS" -type f -print0)
+
+    while IFS= read -r -d '' cache_dir; do
+      if ! is_protected_cache_path "$cache_dir"; then
+        if ! rmdir "$cache_dir" 2>/dev/null; then
+          log_warn "Could not remove cache directory: $cache_dir"
+        fi
+      fi
+    done < <(find "$USER_CACHE_DIR" -depth -type d -empty -print0)
+  fi
+
+  if [[ "$DEEP_SYSTEM_CLEAN" -eq 1 ]]; then
+    run_deep_system_cleanup
+  fi
+
+  echo
+  log_info "Disk usage after cleanup:"
+  df -h / | sed -n '1,2p'
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  local trash_size thumbnails_size tmp_count cache_count
+  read -r trash_size thumbnails_size tmp_count cache_count < <(collect_estimates)
+  echo
+  echo "Estimated cleanup candidates:"
+  echo "  Trash size: $trash_size"
+  echo "  Thumbnails size: $thumbnails_size"
+  echo "  Old /tmp files: $tmp_count"
+  echo "  Old cache files: $cache_count"
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_cleanup
+}
+
+main "$@"

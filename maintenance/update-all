@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_NAME="$(basename "$0")"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/${SCRIPT_NAME}.lock"
+
+MODE="dry-run"
+ASSUME_YES=0
+SNAPSHOT_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-ops-toolkit/snapshots"
+
+usage() {
+  cat <<'EOF'
+Usage: update-all [--run] [--snapshot-dir DIR] [--yes]
+
+Safely update Debian/Ubuntu packages and optional app stores:
+  - apt update + full-upgrade + autoremove + autoclean
+  - snap refresh (if installed)
+  - flatpak update (if installed)
+  - package state snapshots before/after
+
+By default this script runs in dry-run mode.
+
+Options:
+  --run                Execute update steps.
+  --snapshot-dir DIR   Destination directory for package snapshots.
+  --yes                Skip confirmation prompt when used with --run.
+  -h, --help           Show this help message.
+EOF
+}
+
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      --yes) ASSUME_YES=1; shift ;;
+      --snapshot-dir)
+        SNAPSHOT_DIR="${2:?Missing value for --snapshot-dir}"
+        shift 2
+        ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+check_dependencies() {
+  require_cmd flock
+  require_cmd sudo
+  require_cmd apt-get
+  require_cmd apt-mark
+  require_cmd sort
+  require_cmd mkdir
+  require_cmd date
+}
+
+confirm_run() {
+  if [[ "$ASSUME_YES" -eq 1 ]]; then
+    return 0
+  fi
+
+  local answer
+  read -r -p "Proceed with system updates? [y/N] " answer
+  case "${answer,,}" in
+    y|yes) ;;
+    *) die "Aborted by user." ;;
+  esac
+}
+
+print_plan() {
+  echo "== Update All =="
+  echo "Mode: $MODE"
+  echo "Snapshot directory: $SNAPSHOT_DIR"
+  echo
+  echo "Planned steps:"
+  echo "  - apt-get update"
+  echo "  - apt-get full-upgrade -y"
+  echo "  - apt-get autoremove -y"
+  echo "  - apt-get autoclean -y"
+  echo "  - Save package snapshots before and after"
+  echo "  - Run snap/flatpak updates when installed"
+}
+
+save_snapshot_if_possible() {
+  local output_path="$1"
+  shift
+  if "$@" > "$output_path" 2>/dev/null; then
+    :
+  else
+    log_info "Skipped snapshot command: $*"
+  fi
+}
+
+run_updates() {
+  confirm_run
+  mkdir -p "$SNAPSHOT_DIR"
+
+  exec 9>"$LOCK_FILE"
+  flock -n 9 || die "Another $SCRIPT_NAME process is running (lock: $LOCK_FILE)."
+
+  sudo -v
+
+  local run_stamp run_dir
+  run_stamp="$(date '+%Y%m%d-%H%M%S')"
+  run_dir="${SNAPSHOT_DIR}/${run_stamp}"
+  mkdir -p "$run_dir"
+
+  log_info "Saving snapshots before update..."
+  save_snapshot_if_possible "$run_dir/apt_upgradable_before.txt" apt list --upgradable
+  save_snapshot_if_possible "$run_dir/snap_pending_before.txt" snap refresh --list
+
+  log_info "Updating apt packages..."
+  sudo apt-get update
+  sudo apt-get -y full-upgrade
+  sudo apt-get -y autoremove
+  sudo apt-get -y autoclean
+
+  if command -v snap >/dev/null 2>&1; then
+    log_info "Updating snap packages..."
+    sudo snap refresh
+  fi
+
+  if command -v flatpak >/dev/null 2>&1; then
+    log_info "Updating flatpak packages..."
+    flatpak update -y --noninteractive
+  fi
+
+  log_info "Saving snapshots after update..."
+  apt-mark showmanual | sort > "$run_dir/apt_manual_packages.txt"
+  save_snapshot_if_possible "$run_dir/apt_upgradable_after.txt" apt list --upgradable
+  save_snapshot_if_possible "$run_dir/snap_pending_after.txt" snap refresh --list
+
+  if command -v snap >/dev/null 2>&1; then
+    snap list > "$run_dir/snap_list.txt"
+  fi
+
+  if command -v flatpak >/dev/null 2>&1; then
+    flatpak list --app --columns=application,name > "$run_dir/flatpak_apps.txt"
+  fi
+
+  echo
+  log_info "Completed. Snapshots saved in: $run_dir"
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_updates
+}
+
+main "$@"

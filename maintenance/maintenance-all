@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." >/dev/null 2>&1 && pwd)"
+SCRIPT_NAME="$(basename "$0")"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/${SCRIPT_NAME}.lock"
+
+MODE="dry-run"
+ASSUME_YES=0
+DAYS=14
+SNAPSHOT_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ubuntu-ops-toolkit/snapshots"
+
+UPDATE_SCRIPT="$SCRIPT_DIR/update-all"
+DISK_CLEAN_SCRIPT="$REPO_ROOT/system/disk-clean-safe"
+
+usage() {
+  cat <<'EOF'
+Usage: maintenance-all [--run] [--days N] [--snapshot-dir DIR] [--yes]
+
+Run the full maintenance workflow:
+  1) update-all
+  2) disk-clean-safe --deep-system-clean
+
+By default this script runs in dry-run mode.
+
+Options:
+  --run                Execute both steps.
+  --days N             Age threshold forwarded to disk-clean-safe (default: 14).
+  --snapshot-dir DIR   Snapshot directory forwarded to update-all.
+  --yes                Skip confirmation prompt when used with --run.
+  -h, --help           Show this help message.
+EOF
+}
+
+log_info() { printf '[INFO] %s\n' "$*"; }
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_executable_file() {
+  [[ -f "$1" ]] || die "Missing required file: $1"
+  [[ -x "$1" ]] || die "File is not executable: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      --yes) ASSUME_YES=1; shift ;;
+      --days)
+        DAYS="${2:?Missing value for --days}"
+        [[ "$DAYS" =~ ^[0-9]+$ ]] || die "--days must be a non-negative integer."
+        shift 2
+        ;;
+      --snapshot-dir)
+        SNAPSHOT_DIR="${2:?Missing value for --snapshot-dir}"
+        shift 2
+        ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+confirm_run() {
+  if [[ "$ASSUME_YES" -eq 1 ]]; then
+    return 0
+  fi
+
+  local answer
+  read -r -p "Proceed with full maintenance workflow? [y/N] " answer
+  case "${answer,,}" in
+    y|yes) ;;
+    *) die "Aborted by user." ;;
+  esac
+}
+
+check_dependencies() {
+  require_executable_file "$UPDATE_SCRIPT"
+  require_executable_file "$DISK_CLEAN_SCRIPT"
+  command -v flock >/dev/null 2>&1 || die "Missing required command: flock"
+}
+
+print_plan() {
+  echo "== Maintenance All =="
+  echo "Mode: $MODE"
+  echo "Days for disk cleanup: $DAYS"
+  echo "Snapshot directory: $SNAPSHOT_DIR"
+  echo
+  echo "Step 1: update-all"
+  echo "Step 2: disk-clean-safe --deep-system-clean"
+}
+
+run_workflow() {
+  confirm_run
+
+  exec 9>"$LOCK_FILE"
+  flock -n 9 || die "Another $SCRIPT_NAME process is running (lock: $LOCK_FILE)."
+
+  log_info "Running update-all..."
+  "$UPDATE_SCRIPT" --run --snapshot-dir "$SNAPSHOT_DIR" --yes
+
+  log_info "Running disk-clean-safe..."
+  "$DISK_CLEAN_SCRIPT" --run --days "$DAYS" --deep-system-clean --yes
+
+  echo
+  log_info "Maintenance workflow completed."
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    log_info "Step 1 preview:"
+    "$UPDATE_SCRIPT" --snapshot-dir "$SNAPSHOT_DIR"
+    echo
+    log_info "Step 2 preview:"
+    "$DISK_CLEAN_SCRIPT" --days "$DAYS" --deep-system-clean
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_workflow
+}
+
+main "$@"

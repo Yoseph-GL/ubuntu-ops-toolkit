@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+MODE="dry-run"
+HOST_TARGET="1.1.1.1"
+PING_COUNT=2
+PING_TIMEOUT=2
+
+usage() {
+  cat <<'EOF'
+Usage: net-debug [--run] [--host HOST] [--count N]
+
+Run quick network diagnostics:
+  - interface addresses
+  - default route and gateway
+  - DNS resolvers
+  - ping checks (gateway, internet, custom host)
+  - listening TCP ports snapshot
+
+By default this script runs in dry-run mode.
+
+Options:
+  --run       Execute diagnostics.
+  --host      Additional host to test (default: 1.1.1.1).
+  --count N   Ping packet count per target (default: 2).
+  -h, --help  Show this help message.
+EOF
+}
+
+log_error() { printf '[ERROR] %s\n' "$*" >&2; }
+die() { log_error "$*"; exit 1; }
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing required command: $1"
+}
+
+parse_args() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --run) MODE="run"; shift ;;
+      --host)
+        HOST_TARGET="${2:?Missing value for --host}"
+        shift 2
+        ;;
+      --count)
+        PING_COUNT="${2:?Missing value for --count}"
+        [[ "$PING_COUNT" =~ ^[0-9]+$ ]] || die "--count must be a non-negative integer."
+        shift 2
+        ;;
+      -h|--help) usage; exit 0 ;;
+      *) die "Unknown argument: $1" ;;
+    esac
+  done
+}
+
+check_dependencies() {
+  require_cmd ip
+  require_cmd ping
+  require_cmd awk
+  require_cmd grep
+  require_cmd sed
+  require_cmd ss
+}
+
+print_plan() {
+  echo "== Net Debug =="
+  echo "Mode: $MODE"
+  echo "Host target: $HOST_TARGET"
+  echo "Ping count: $PING_COUNT"
+  echo
+  echo "Planned sections:"
+  echo "  - Interface addresses"
+  echo "  - Default route and DNS"
+  echo "  - Ping checks"
+  echo "  - Listening ports"
+}
+
+ping_target() {
+  local label="$1"
+  local target="$2"
+  echo "[$label] $target"
+  if ping -c "$PING_COUNT" -W "$PING_TIMEOUT" "$target"; then
+    echo "Result: OK"
+  else
+    echo "Result: FAILED"
+  fi
+  echo
+}
+
+run_report() {
+  echo "[INTERFACE ADDRESSES]"
+  ip -brief address
+  echo
+
+  echo "[DEFAULT ROUTE]"
+  ip route | grep -E '^default' || echo "No default route found."
+  local gateway
+  gateway="$(ip route | awk '/^default/ {print $3; exit}')"
+  echo
+
+  echo "[DNS RESOLVERS]"
+  if [[ -f /etc/resolv.conf ]]; then
+    grep -E '^nameserver[[:space:]]+' /etc/resolv.conf || echo "No nameserver entries found."
+  else
+    echo "/etc/resolv.conf not found."
+  fi
+  echo
+
+  if [[ -n "${gateway:-}" ]]; then
+    ping_target "PING GATEWAY" "$gateway"
+  else
+    echo "Skipping gateway ping: no default gateway found."
+    echo
+  fi
+
+  ping_target "PING INTERNET" "1.1.1.1"
+  ping_target "PING HOST" "$HOST_TARGET"
+
+  echo "[LISTENING TCP PORTS]"
+  ss -lntp 2>/dev/null | sed -n '1,25p'
+}
+
+main() {
+  parse_args "$@"
+  check_dependencies
+  print_plan
+
+  if [[ "$MODE" == "dry-run" ]]; then
+    echo
+    echo "Dry-run only. Re-run with --run to execute."
+    exit 0
+  fi
+
+  run_report
+}
+
+main "$@"
