@@ -137,3 +137,5 @@ lint-scripts --run
 - Read-only scripts default to preview mode.
 - Destructive scripts require `--run` and interactive confirmation (or `--yes`).
 - Standard locations only (`$HOME`, `$XDG_*`, `/tmp`, `/var/log`, `/etc`).
+
+ > **Personal Note:** These scripts were created with the help of AI agents, but they are fully tailored to my own operational needs. After troubleshooting laptop issues and spending time fixing them, I automated the end‑to‑end diagnostics so I can recover quickly if it happens again.
