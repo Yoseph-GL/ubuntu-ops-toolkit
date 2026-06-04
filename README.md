@@ -1,30 +1,17 @@
 # Ubuntu Ops Toolkit
 
-![License](https://img.shields.io/badge/license-MIT-blue.svg)
-![Bash](https://img.shields.io/badge/bash-5.0%2B-4EAA25?logo=gnu-bash&logoColor=white)
-![Ubuntu](https://img.shields.io/badge/ubuntu-20.04%2B-E95420?logo=ubuntu&logoColor=white)
+Lightweight, modular Bash utilities for Ubuntu/Debian operations.
+KISS principles: small scripts, clear output, predictable behavior.
 
-Lightweight, safe, and modular Bash utilities for Ubuntu/Debian operations.
+## Safety Model
 
-Built with **KISS principles**: small scripts, clear outputs, and predictable behavior.
+- Every script supports `-h` / `--help`.
+- Read-only scripts default to preview mode.
+- Destructive scripts require `--run` and interactive confirmation (or `--yes`).
+- Standard Linux locations only (`$HOME`, `$XDG_*`, `/tmp`, `/var/log`, `/etc`).
+- Strict mode enabled everywhere (`set -euo pipefail`).
 
-## Table of Contents
-
-1. [Features](#features)
-2. [Project Structure](#project-structure)
-3. [Quick Start & Activation](#quick-start--activation)
-4. [Usage](#usage)
-5. [Safety Model](#safety-model)
-
-## Features
-
-- **Safety first**: destructive scripts default to dry-run and require explicit `--run`.
-- **Operator friendly**: consistent `--help` output across all scripts.
-- **Modular layout**: scripts grouped by domain (`docker`, `system`, `network`, `maintenance`).
-- **No personal hardcoding**: paths rely on standard Linux locations and environment variables.
-- **Production-ready Bash**: strict mode enabled everywhere (`set -euo pipefail`).
-
-## Project Structure
+## Structure
 
 ```text
 ubuntu-ops-toolkit/
@@ -45,50 +32,25 @@ ubuntu-ops-toolkit/
 └── README.md
 ```
 
-## Quick Start & Activation
-
-1. Clone the repository:
+## Quickstart
 
 ```bash
 git clone https://github.com/Yoseph-GL/ubuntu-ops-toolkit.git ~/ubuntu-ops-toolkit
 cd ~/ubuntu-ops-toolkit
-```
-
-2. Make scripts executable:
-
-```bash
 chmod +x docker/* system/* network/* maintenance/*
 ```
 
-3. Export toolkit folders to your `PATH` (global command access):
-
-> If you cloned to a different location, change `UBUNTU_OPS_TOOLKIT` to that path.
-
-For **Bash** (`~/.bashrc`):
+Add to `~/.bashrc` or `~/.zshrc`:
 
 ```bash
 export UBUNTU_OPS_TOOLKIT="$HOME/ubuntu-ops-toolkit"
 export PATH="$UBUNTU_OPS_TOOLKIT/docker:$UBUNTU_OPS_TOOLKIT/system:$UBUNTU_OPS_TOOLKIT/network:$UBUNTU_OPS_TOOLKIT/maintenance:$PATH"
 ```
 
-For **Zsh** (`~/.zshrc`):
+Reload and verify:
 
 ```bash
-export UBUNTU_OPS_TOOLKIT="$HOME/ubuntu-ops-toolkit"
-export PATH="$UBUNTU_OPS_TOOLKIT/docker:$UBUNTU_OPS_TOOLKIT/system:$UBUNTU_OPS_TOOLKIT/network:$UBUNTU_OPS_TOOLKIT/maintenance:$PATH"
-```
-
-4. Reload your shell:
-
-```bash
-source ~/.bashrc
-# or
-source ~/.zshrc
-```
-
-5. Verify activation:
-
-```bash
+source ~/.bashrc   # or source ~/.zshrc
 health-check --help
 docker-clean-safe --help
 maintenance-all --help
@@ -130,12 +92,3 @@ update-all --run
 maintenance-all --run --days 21
 lint-scripts --run
 ```
-
-## Safety Model
-
-- Every script supports `-h` / `--help`.
-- Read-only scripts default to preview mode.
-- Destructive scripts require `--run` and interactive confirmation (or `--yes`).
-- Standard locations only (`$HOME`, `$XDG_*`, `/tmp`, `/var/log`, `/etc`).
-
- > **Personal Note:** These scripts were created with the help of AI agents, but they are fully tailored to my own operational needs. After troubleshooting laptop issues and spending time fixing them, I automated the end‑to‑end diagnostics so I can recover quickly if it happens again.
